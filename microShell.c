@@ -8,9 +8,10 @@
 #include <sys/wait.h>
 
 extern char **environ;
-
-int main(int argc, char *argv[]) {
-    char *shell_name = "nanoshell";
+int microshell_main(int argc, char *argv[]) {
+    // Write your code here
+    // Do not write a main() function. Instead, deal with microshell_main() as the main function of your program.
+ char *shell_name = "nanoshell";
     if (argc > 0 && argv[0] != NULL) {
         shell_name = argv[0];
     }
@@ -208,6 +209,8 @@ int main(int argc, char *argv[]) {
         char *out_file = NULL;
         char *err_file = NULL;
         int redir_syntax_err = 0;
+        int order[3];   /* redirection types in the order they must be applied */
+        int norder = 0;
 
         char *p = trim_start;
         while (*p != '\0') {
@@ -315,6 +318,16 @@ int main(int argc, char *argv[]) {
                     free(err_file);
                     err_file = tword;
                 }
+
+                /* move this type to the end of the order list */
+                int j = 0;
+                for (int i = 0; i < norder; i++) {
+                    if (order[i] != rtype) {
+                        order[j++] = order[i];
+                    }
+                }
+                order[j++] = rtype;
+                norder = j;
                 continue;
             }
 
@@ -419,55 +432,44 @@ int main(int argc, char *argv[]) {
         int saved_stderr = -1;
         int redir_failed = 0;
 
-        if (in_file != NULL || out_file != NULL || err_file != NULL) {
+        if (norder > 0) {
+            fflush(stdout);
             saved_stdin = dup(STDIN_FILENO);
             saved_stdout = dup(STDOUT_FILENO);
             saved_stderr = dup(STDERR_FILENO);
+            int err_redirected = 0;
 
-            if (in_file != NULL) {
-                int fd_in = open(in_file, O_RDONLY);
-                if (fd_in < 0) {
-                    printf("cannot access %s: %s\n", in_file, strerror(errno));
-                    redir_failed = 1;
-                } else {
-                    if (dup2(fd_in, STDIN_FILENO) < 0) {
-                        printf("cannot access %s: %s\n", in_file, strerror(errno));
-                        redir_failed = 1;
+            for (int i = 0; i < norder && !redir_failed; i++) {
+                int type = order[i];
+                char *file = (type == 1) ? in_file : (type == 2) ? out_file : err_file;
+                int target = (type == 1) ? STDIN_FILENO : (type == 2) ? STDOUT_FILENO : STDERR_FILENO;
+                int fd = (type == 1) ? open(file, O_RDONLY)
+                                     : open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+                if (fd < 0 || dup2(fd, target) < 0) {
+                    const char *msg = strerror(errno);
+                    const char *prefix = (type == 1) ? "cannot access " : "";
+
+                    if (err_redirected) {
+                        fprintf(stderr, "%s%s: %s\n", prefix, file, msg);
+                    } else {
+                        dup2(saved_stdout, STDOUT_FILENO);
+                        printf("%s%s: %s\n", prefix, file, msg);
+                        fflush(stdout);
                     }
-                    close(fd_in);
+                    redir_failed = 1;
+                } else if (type == 3) {
+                    err_redirected = 1;
                 }
-            }
 
-            if (!redir_failed && out_file != NULL) {
-                int fd_out = open(out_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-                if (fd_out < 0) {
-                    printf("%s: %s\n", out_file, strerror(errno));
-                    redir_failed = 1;
-                } else {
-                    if (dup2(fd_out, STDOUT_FILENO) < 0) {
-                        printf("%s: %s\n", out_file, strerror(errno));
-                        redir_failed = 1;
-                    }
-                    close(fd_out);
-                }
-            }
-
-            if (!redir_failed && err_file != NULL) {
-                int fd_err = open(err_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-                if (fd_err < 0) {
-                    printf("%s: %s\n", err_file, strerror(errno));
-                    redir_failed = 1;
-                } else {
-                    if (dup2(fd_err, STDERR_FILENO) < 0) {
-                        printf("%s: %s\n", err_file, strerror(errno));
-                        redir_failed = 1;
-                    }
-                    close(fd_err);
+                if (fd >= 0 && fd != target) {
+                    close(fd);
                 }
             }
         }
 
         if (redir_failed) {
+            fflush(stdout);
             if (saved_stdin >= 0) { dup2(saved_stdin, STDIN_FILENO); close(saved_stdin); }
             if (saved_stdout >= 0) { dup2(saved_stdout, STDOUT_FILENO); close(saved_stdout); }
             if (saved_stderr >= 0) { dup2(saved_stderr, STDERR_FILENO); close(saved_stderr); }
@@ -484,6 +486,7 @@ int main(int argc, char *argv[]) {
 
         if (strcmp(args[0], "exit") == 0) {
             printf("Good Bye\n");
+            fflush(stdout);
             if (saved_stdin >= 0) { dup2(saved_stdin, STDIN_FILENO); close(saved_stdin); }
             if (saved_stdout >= 0) { dup2(saved_stdout, STDOUT_FILENO); close(saved_stdout); }
             if (saved_stderr >= 0) { dup2(saved_stderr, STDERR_FILENO); close(saved_stderr); }
@@ -650,6 +653,7 @@ int main(int argc, char *argv[]) {
             free(child_envp);
         }
 
+        fflush(stdout);
         if (saved_stdin >= 0) { dup2(saved_stdin, STDIN_FILENO); close(saved_stdin); }
         if (saved_stdout >= 0) { dup2(saved_stdout, STDOUT_FILENO); close(saved_stdout); }
         if (saved_stderr >= 0) { dup2(saved_stderr, STDERR_FILENO); close(saved_stderr); }
